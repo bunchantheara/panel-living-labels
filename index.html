@@ -59,7 +59,14 @@ var qrcode=function(){function i(t,r){function a(t,r){g=function(t){for(var r=ne
   .lab.col{flex-direction:column;justify-content:center;gap:.8mm}
   .lab.split{flex-direction:column;justify-content:center;gap:.8mm}
   .lab.split .toprow{display:flex;align-items:center;gap:1mm;width:100%}
-  .lab.split .pricecell{flex:1 1 auto;display:flex;justify-content:center;min-width:0}
+  /* KHR sits above USD, so this cell stacks instead of holding one line.
+     The children must STRETCH to the cell width, not shrink to their text:
+     with align-items:center they size to content, scrollWidth never exceeds
+     clientWidth, and the shrink-to-fit loop in build() goes blind while the
+     label quietly clips the last character. Centre the text instead. */
+  .lab.split .pricecell{flex:1 1 auto;display:flex;flex-direction:column;
+                        justify-content:center;min-width:0}
+  .lab.split .pricecell>*{max-width:100%;text-align:center;overflow:hidden}
   .lab.split .skurow{width:100%;align-items:center;text-align:center}
   .lab.split .sku{text-align:center}
   .lab.col .txt{align-items:center;text-align:center}
@@ -69,6 +76,11 @@ var qrcode=function(){function i(t,r){function a(t,r){g=function(t){for(var r=ne
   .txt{min-width:0;display:flex;flex-direction:column;gap:.4mm;overflow:hidden}
   .sku{font-family:var(--mono);font-weight:700;line-height:1.12;overflow-wrap:break-word;color:#000}
   .price{font-family:var(--mono);font-weight:700;line-height:1.12;white-space:nowrap;color:#000}
+  /* Same weight as the dollar line - it is a price, and a price tag that
+     whispers one of its two currencies is not much of a display. It is set
+     smaller only because the riel string is roughly twice as long. */
+  .khr{font-family:var(--mono);font-weight:700;line-height:1.12;white-space:nowrap;color:#000}
+  .lab.col .khr{text-align:center}
   .name{font-family:var(--sans);line-height:1.12;color:#000;overflow:hidden}
 
   /* Screen-only guides. These MUST stay inside @media screen: the print
@@ -420,6 +432,18 @@ sku,product,price,qty
       pr.textContent = formatPrice(it.price);
       return pr;
     }
+    // Returns null when there is no usable price, so a "no price" label stays
+    // exactly as it is today rather than gaining a stray "0 KHR".
+    function khrEl(it) {
+      var t = khrText(it.price);
+      if (!t) return null;
+      var kh = document.createElement("div");
+      kh.className = "khr";
+      // 0.8x the dollar line: it is longer, and the dollar is what is paid.
+      kh.style.fontSize = (pricePt * 0.8) + "pt";
+      kh.textContent = t;
+      return kh;
+    }
 
     function labelEl(it) {
       var lab = document.createElement("div");
@@ -435,7 +459,9 @@ sku,product,price,qty
         if (showPrice && it.price !== "") {
           var pw = document.createElement("div");
           pw.className = "pricecell";
-          pw.appendChild(priceEl(it));
+          var kh = khrEl(it);
+          if (kh) pw.appendChild(kh);       // riel above
+          pw.appendChild(priceEl(it));      // dollars below
           top.appendChild(pw);
         }
         lab.appendChild(top);
@@ -462,7 +488,11 @@ sku,product,price,qty
         txt.appendChild(nm);
       }
       txt.appendChild(skuLinesEl(it));
-      if (showPrice && it.price !== "") txt.appendChild(priceEl(it));
+      if (showPrice && it.price !== "") {
+        var kh2 = khrEl(it);
+        if (kh2) txt.appendChild(kh2);      // riel above
+        txt.appendChild(priceEl(it));       // dollars below
+      }
       lab.appendChild(txt);
       made++;
       return lab;
@@ -473,14 +503,17 @@ sku,product,price,qty
     // a price tag is worse than a small one. Step the size down until it fits.
     // The "$" costs one character, which pushes anything from $100 up over the
     // edge at the default 10 pt.
+    // The riel line is the longer of the two - "5,325,900 KHR" is 13 characters
+    // against "$1,299.00" at 9 - so it is the one that actually hits the edge.
     var shrunk = 0;
-    Array.prototype.forEach.call(sheets.querySelectorAll(".price"), function (pr) {
-      var pt = pricePt;
-      while (pr.scrollWidth > pr.clientWidth + 0.5 && pt > 5) {
+    Array.prototype.forEach.call(sheets.querySelectorAll(".price,.khr"), function (pr) {
+      var start = parseFloat(pr.style.fontSize) || pricePt;
+      var pt = start;
+      while (pr.scrollWidth > pr.clientWidth + 0.5 && pt > 4) {
         pt -= 0.25;
         pr.style.fontSize = pt + "pt";
       }
-      if (pt < pricePt) shrunk++;
+      if (pt < start) shrunk++;
     });
 
     $("previewhead").hidden = false;
@@ -499,6 +532,31 @@ sku,product,price,qty
   // here if that ever stops being true - it is the only place the symbol
   // is written.
   var CUR = "$";
+
+  // Cambodia requires the price shown in riel as well, so every tag carries a
+  // KHR line above the USD one. This is DISPLAY ONLY - nothing is booked in
+  // riel, and no FX gain or loss is ever calculated from it.
+  //
+  // The rate is FIXED at 4,100 by decision, not fetched from NBC and not
+  // Zoho's live rate: a price tag on a shelf cannot change when the market
+  // does. This constant is the only place it is written - change it here.
+  var KHR_RATE = 4100;
+
+  // Rounded DOWN to the nearest 100 riel, matching the local receipt
+  // convention (Chip Mong rounds down; nobody hands back 50r). The 1e-9 nudge
+  // is there because 23.72 * 4100 lands on 97252.00000000001 in binary
+  // floating point, and a bare floor would occasionally shed a whole 100.
+  //
+  // Written "205,000 KHR", not with the riel sign. The PDF path below uses the
+  // base-14 Courier fonts with WinAnsiEncoding, which hold no Khmer glyph at
+  // all - the symbol would print as a blank or a box. Latin "KHR" always
+  // prints, on both the PDF and the browser path, and stays consistent.
+  function khrText(p) {
+    var n = parseFloat(String(p).replace(/[^0-9.\-]/g, ""));
+    if (isNaN(n) || n <= 0) return "";
+    var r = Math.floor(n * KHR_RATE / 100 + 1e-9) * 100;
+    return String(r).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " KHR";
+  }
   // Prints one 75x23 mm row holding a millimetre ruler and the two 35 mm label
   // outlines. Measure the printed strip against a real ruler: if the 70 mm tick
   // is not at 70 mm the scale is not 100%, and no layout work will fix that.
@@ -892,6 +950,8 @@ sku,product,price,qty
     // In the split layout the price sits beside the QR, not under the SKU,
     // so it takes no height in this block.
     if (o.showPrice && it.price !== "" && o.layout !== "split") {
+      var k = khrText(it.price);
+      if (k) sizes.push(Math.min(o.pricePt * 0.8, widthPt / (MONO_ADVANCE * k.length)));
       var p = formatPrice(it.price);
       sizes.push(Math.min(o.pricePt, widthPt / (MONO_ADVANCE * p.length)));
     }
@@ -927,6 +987,11 @@ sku,product,price,qty
       lines.push({ t: t, size: o.skuPt, font: "F2" });
     });
     if (o.showPrice && it.price !== "" && !split) {
+      var k0 = khrText(it.price);            // riel first, so it prints above
+      if (k0) {
+        lines.push({ t: k0, font: "F2",
+          size: Math.min(o.pricePt * 0.8, textWpt / (MONO_ADVANCE * k0.length)) });
+      }
       var p0 = formatPrice(it.price);
       var size0 = Math.min(o.pricePt, textWpt / (MONO_ADVANCE * p0.length));
       lines.push({ t: p0, size: size0, font: "F2" });
@@ -934,7 +999,7 @@ sku,product,price,qty
     var gap = pt(0.4), block = 0;
     lines.forEach(function (L, i) { block += L.size * 1.12; if (i) block += gap; });
 
-    var qrX, qrY, textTopPt, priceRun = null;
+    var qrX, qrY, textTopPt, priceRuns = [];
     if (col) {
       var qrGap = 0.8;                                  // mm between QR and text
       var stack = o.qrMm + qrGap + block / PT;          // whole content, in mm
@@ -951,16 +1016,41 @@ sku,product,price,qty
       qrY = topS - o.qrMm;
       textTopPt = pt(topS - o.qrMm - gapY);
       if (o.showPrice && it.price !== "") {
-        var p = formatPrice(it.price);
         var availPt = pt(g.labelW - 2 - o.qrMm - gapX);
-        var psize = Math.min(o.pricePt, availPt / (MONO_ADVANCE * p.length));
-        var pw = p.length * MONO_ADVANCE * psize;
-        priceRun = {
-          t: p, size: psize, font: "F2",
-          x: pt(xoMm + 1 + o.qrMm + gapX) + (availPt - pw) / 2,   // centred in its space
-          // sits on the QR band\x27s midline; 0.35em lifts the cap height onto it
-          baseline: pt(qrY + o.qrMm / 2) - psize * 0.35
-        };
+        var leftPt = pt(xoMm + 1 + o.qrMm + gapX);
+
+        // Riel above dollars. Each line is sized to its own length, because
+        // the riel string is the longer one and would otherwise set the size
+        // for both - a needlessly small "$50.00".
+        // Named priceStack, not stack: the sibling "col" branch above already
+        // declares a var called stack, and var is function-scoped, so the two
+        // would be one variable.
+        var priceStack = [];
+        var kS = khrText(it.price);
+        if (kS) {
+          priceStack.push({ t: kS, font: "F2",
+            size: Math.min(o.pricePt * 0.8, availPt / (MONO_ADVANCE * kS.length)) });
+        }
+        var pS = formatPrice(it.price);
+        priceStack.push({ t: pS, font: "F2",
+          size: Math.min(o.pricePt, availPt / (MONO_ADVANCE * pS.length)) });
+
+        var pGap = pt(0.4), tall = 0;
+        priceStack.forEach(function (L, i) { tall += L.size * 1.12; if (i) tall += pGap; });
+
+        // The whole block is centred on the QR band's midline. PDF y runs
+        // upward, so start at the top of the block and walk down.
+        var yy = pt(qrY + o.qrMm / 2) + tall / 2;
+        priceStack.forEach(function (L, i) {
+          if (i) yy -= pGap;
+          var w = L.t.length * MONO_ADVANCE * L.size;
+          priceRuns.push({
+            t: L.t, size: L.size, font: L.font,
+            x: leftPt + (availPt - w) / 2,          // centred in its space
+            baseline: yy - L.size * 0.81
+          });
+          yy -= L.size * 1.12;
+        });
       }
     } else {
       qrX = xoMm + 1;
@@ -994,12 +1084,12 @@ sku,product,price,qty
       y -= L.size * 1.12;
     });
 
-    if (priceRun) {
-      texts.push("BT /" + priceRun.font + " " + (Math.round(priceRun.size * 1000) / 1000) +
-                 " Tf " + (Math.round(priceRun.x * 1000) / 1000) + " " +
-                 (Math.round(priceRun.baseline * 1000) / 1000) +
-                 " Td (" + pdfStr(priceRun.t) + ") Tj ET");
-    }
+    priceRuns.forEach(function (run) {
+      texts.push("BT /" + run.font + " " + (Math.round(run.size * 1000) / 1000) +
+                 " Tf " + (Math.round(run.x * 1000) / 1000) + " " +
+                 (Math.round(run.baseline * 1000) / 1000) +
+                 " Td (" + pdfStr(run.t) + ") Tj ET");
+    });
   }
 
   function buildPdf(items, o) {
@@ -1156,7 +1246,7 @@ sku,product,price,qty
     $("launchbar").hidden = false;
     $("lsku").textContent = sku;
     $("lmeta").textContent = (name ? name + " \u00b7 " : "") +
-      (hasPrice ? formatPrice(pn) : "no price") + " \u00b7 " +
+      (hasPrice ? formatPrice(pn) + " \u00b7 " + khrText(pn) : "no price") + " \u00b7 " +
       (copies * 2) + " labels";
 
     // Then hand the tab over to the PDF itself, so Chrome's own viewer owns the
