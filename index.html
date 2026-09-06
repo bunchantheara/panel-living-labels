@@ -503,7 +503,7 @@ sku,product,price,qty
     // a price tag is worse than a small one. Step the size down until it fits.
     // The "$" costs one character, which pushes anything from $100 up over the
     // edge at the default 10 pt.
-    // The riel line is the longer of the two - "5,325,900 KHR" is 13 characters
+    // The riel line is the longer of the two - "KHR 5,325,900" is 13 characters
     // against "$1,299.00" at 9 - so it is the one that actually hits the edge.
     var shrunk = 0;
     Array.prototype.forEach.call(sheets.querySelectorAll(".price,.khr"), function (pr) {
@@ -547,15 +547,16 @@ sku,product,price,qty
   // is there because 23.72 * 4100 lands on 97252.00000000001 in binary
   // floating point, and a bare floor would occasionally shed a whole 100.
   //
-  // Written "205,000 KHR", not with the riel sign. The PDF path below uses the
-  // base-14 Courier fonts with WinAnsiEncoding, which hold no Khmer glyph at
-  // all - the symbol would print as a blank or a box. Latin "KHR" always
+  // Written "KHR 205,000" - currency first, so it reads the same way round as
+  // the "$50.00" line beneath it. Not the riel sign: the PDF path below uses
+  // the base-14 Courier fonts with WinAnsiEncoding, which hold no Khmer glyph
+  // at all, so the symbol would print as a blank or a box. Latin "KHR" always
   // prints, on both the PDF and the browser path, and stays consistent.
   function khrText(p) {
     var n = parseFloat(String(p).replace(/[^0-9.\-]/g, ""));
     if (isNaN(n) || n <= 0) return "";
     var r = Math.floor(n * KHR_RATE / 100 + 1e-9) * 100;
-    return String(r).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " KHR";
+    return "KHR " + String(r).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   }
   // Prints one 75x23 mm row holding a millimetre ruler and the two 35 mm label
   // outlines. Measure the printed strip against a real ruler: if the 70 mm tick
