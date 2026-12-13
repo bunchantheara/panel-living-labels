@@ -140,7 +140,8 @@ var qrcode=function(){function i(t,r){function a(t,r){g=function(t){for(var r=ne
       <div class="lsku" id="lsku"></div>
       <div class="lmeta" id="lmeta"></div>
     </div>
-    <button class="primary" id="printnow">Open PDF</button>
+    <button class="primary" id="printnow">PDF</button>
+    <button class="primary" id="pngnow">PNG</button>
     <button id="showopts">More options</button>
   </div>
 
@@ -212,6 +213,7 @@ sku,product,price,qty
       <button id="print" disabled>Print</button>
       <button id="calib">Calibration row</button>
       <button class="primary" id="makepdf">Make PDF (best for printing)</button>
+      <button id="makepng">Download PNG (for the Sunmi label app)</button>
       <span class="status" id="status">Nothing built yet.</span>
     </div>
 
@@ -962,7 +964,11 @@ sku,product,price,qty
   }
 
   // One label's operators, placed xoMm from the left edge of the row.
-  function pdfLabel(it, xoMm, g, o, rects, texts) {
+  // "draw" is an optional side-channel: when supplied, every mark is also
+  // recorded as plain numbers in millimetres so another back-end can render
+  // the same label. The PDF strings are untouched, so adding it cannot change
+  // what the PDF path produces.
+  function pdfLabel(it, xoMm, g, o, rects, texts, draw) {
     if (!it) return;
     var q = qrcode(0, o.ecl);
     q.addData(it.sku, ALNUM_OK.test(it.sku) ? "Alphanumeric" : "Byte");
@@ -1068,6 +1074,12 @@ sku,product,price,qty
         rects.push(pt(qrX + (4 + c0) * cell) + " " +
                    pt(qrY + o.qrMm - (4 + r + 1) * cell) + " " +
                    pt((c - c0) * cell) + " " + pt(cell) + " re");
+        if (draw) {
+          draw.push({ kind: "rect",
+            x: qrX + (4 + c0) * cell,
+            y: qrY + o.qrMm - (4 + r + 1) * cell,
+            w: (c - c0) * cell, h: cell });
+        }
       }
     }
 
@@ -1082,6 +1094,10 @@ sku,product,price,qty
       texts.push("BT /" + L.font + " " + (Math.round(L.size * 1000) / 1000) +
                  " Tf " + (Math.round(xPt * 1000) / 1000) + " " + baseline +
                  " Td (" + pdfStr(L.t) + ") Tj ET");
+      if (draw) {
+        draw.push({ kind: "text", t: L.t, sizePt: L.size,
+                    x: xPt / PT, base: baseline / PT });
+      }
       y -= L.size * 1.12;
     });
 
@@ -1090,6 +1106,10 @@ sku,product,price,qty
                  " Tf " + (Math.round(run.x * 1000) / 1000) + " " +
                  (Math.round(run.baseline * 1000) / 1000) +
                  " Td (" + pdfStr(run.t) + ") Tj ET");
+      if (draw) {
+        draw.push({ kind: "text", t: run.t, sizePt: run.size,
+                    x: run.x / PT, base: run.baseline / PT });
+      }
     });
   }
 
@@ -1163,6 +1183,88 @@ sku,product,price,qty
   }
 
   var lastPdfUrl = null;
+  // ---------- PNG, for label apps that place an image ----------------------
+  // The Sunmi V3 Label Printer app takes an image, and Android's own print
+  // service only ever offers the 58 mm receipt paper - so a PDF cannot reach
+  // a 40 x 30 die-cut label on that device. An image can.
+  //
+  // Drawn at the print head's own 203 dpi, so one image pixel is one printed
+  // dot: nothing is resampled and the QR modules stay square. 40 x 30 mm comes
+  // out 320 x 240 px.
+  var PNG_DPI = 203;
+  var lastPngUrl = null;
+
+  function renderLabelCanvas(it, o, g) {
+    // One label on its own, whatever page mode the roll is set to: the label
+    // app places a single label and handles copies itself.
+    var gl = {
+      labelW: g.labelW, labelH: g.labelH, gutter: g.gutter, across: 1,
+      W: g.labelW, H: g.labelH, side: 0, bandY: 0, perPage: 1, mode: "single"
+    };
+    var draw = [];
+    pdfLabel(it, 0, gl, o, [], [], draw);
+
+    var pxPerMm = PNG_DPI / 25.4;
+    var cv = document.createElement("canvas");
+    cv.width = Math.round(gl.labelW * pxPerMm);
+    cv.height = Math.round(gl.labelH * pxPerMm);
+    var cx = cv.getContext("2d");
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, cv.width, cv.height);
+    cx.fillStyle = "#000";
+    cx.textBaseline = "alphabetic";
+
+    draw.forEach(function (d) {
+      if (d.kind === "rect") {
+        // Round the EDGES, not the sizes. Neighbouring runs then share an exact
+        // pixel boundary, so the QR comes out with no hairline gaps or overlaps.
+        var x0 = Math.round(d.x * pxPerMm);
+        var x1 = Math.round((d.x + d.w) * pxPerMm);
+        var yTop = Math.round((gl.labelH - (d.y + d.h)) * pxPerMm);
+        var yBot = Math.round((gl.labelH - d.y) * pxPerMm);
+        cx.fillRect(x0, yTop, Math.max(1, x1 - x0), Math.max(1, yBot - yTop));
+      } else {
+        // Courier New is metrically the same as the PDF's Courier - 0.6 em per
+        // glyph - so the text lands where the PDF puts it.
+        cx.font = "bold " + (d.sizePt * PNG_DPI / 72) + "px 'Courier New', monospace";
+        cx.fillText(d.t, d.x * pxPerMm, (gl.labelH - d.base) * pxPerMm);
+      }
+    });
+    return cv;
+  }
+
+  function makePng() {
+    applyPageSize();
+    var gm = geom();
+    var got = collectItems();
+    if (!got) {
+      $("errors").innerHTML = '<div class="err">Nothing to make a PNG from &mdash; paste at least one SKU.</div>';
+      return;
+    }
+    var fitted = autoFit(got.items, got.opts, gm);
+    got.opts.qrMm = fitted.qrMm;
+    got.opts.skuPt = fitted.skuPt;
+    got.opts.skuLines = fitted.skuLines;
+
+    var it = got.items[0];
+    var cv = renderLabelCanvas(it, got.opts, gm);
+    cv.toBlob(function (blob) {
+      if (!blob) return;
+      if (lastPngUrl) URL.revokeObjectURL(lastPngUrl);
+      lastPngUrl = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = lastPngUrl;
+      a.download = "label-" + String(it.sku).replace(/[^0-9A-Za-z._-]/g, "_") + ".png";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      $("status").textContent = "PNG saved: " + cv.width + " x " + cv.height +
+        " px = " + gm.labelW + " x " + gm.labelH + " mm at " + PNG_DPI +
+        " dpi. Open it in the Sunmi Label Printer app and print. " +
+        (got.items.length > 1 ? "One label only (" + it.sku + ") - the app sets copies." : "");
+    }, "image/png");
+  }
+
   function makePdf() {
     applyPageSize();
     var gm = geom();
@@ -1250,14 +1352,25 @@ sku,product,price,qty
       (hasPrice ? formatPrice(pn) + " \u00b7 " + khrText(pn) : "no price") + " \u00b7 " +
       (copies * 2) + " labels";
 
-    // Then hand the tab over to the PDF itself, so Chrome's own viewer owns the
-    // window: real toolbar, real print button, page already sized to the label.
-    // That is what the old zohoprintengine label did. The blob outlives this
-    // document because the navigation is already in flight when it goes away.
+    // On a desktop, hand the tab over to the PDF itself, so the browser's own
+    // viewer owns the window: real toolbar, real print button, page already
+    // sized to the label. The blob outlives this document because the
+    // navigation is already in flight when it goes away.
+    //
+    // On a phone it stays put. Jumping straight to a PDF there means a new
+    // tab, a download and a trip through a PDF reader - and on the Sunmi V3
+    // that reader can only print 58 mm receipt paper anyway. Far better to
+    // stop here and let the operator pick PDF or PNG.
     var pdfUrl = makePdf();
-    if (pdfUrl) location.replace(pdfUrl);
+    if (pdfUrl && !isPhone()) location.replace(pdfUrl);
 
     return true;
+  }
+
+  // Width alone, deliberately: a touch-screen PC would match a pointer test
+  // and lose the straight-to-PDF behaviour it wants.
+  function isPhone() {
+    return window.matchMedia("(max-width: 820px)").matches;
   }
 
   // Click the real anchor rather than calling window.open: a user-activated
@@ -1269,6 +1382,8 @@ sku,product,price,qty
     $("pdflink").click();
     $("pdfbox").scrollIntoView({ block: "start" });
   });
+  $("pngnow").addEventListener("click", makePng);
+  $("makepng").addEventListener("click", makePng);
   $("showopts").addEventListener("click", function () {
     document.body.classList.remove("launched");
     $("launchbar").hidden = true;
