@@ -192,6 +192,13 @@ sku,product,price,qty
     </div>
 
     <div class="row rollrow">
+      <div class="ctl">Label roll
+        <select id="preset">
+          <option value="40x30" selected>40 &times; 30 mm &mdash; 1 across</option>
+          <option value="35x22" >35 &times; 22 mm &mdash; 2 across</option>
+          <option value="custom">Custom &mdash; type the numbers</option>
+        </select>
+      </div>
       <div class="ctl">Label W (mm)<input id="labw" type="number" min="10" max="120" step="0.5" value="40"></div>
       <div class="ctl">Label H (mm)<input id="labh" type="number" min="8" max="120" step="0.5" value="30"></div>
       <div class="ctl">Across<input id="across" type="number" min="1" max="6" step="1" value="1"></div>
@@ -644,6 +651,37 @@ sku,product,price,qty
     el.textContent = "@media print{@page{size:" + g.W + "mm " + g.H + "mm;margin:0}}";
   }
 
+  // Two rolls are in use, so the six roll numbers get a picker rather than
+  // being typed each time. Choosing one fills the fields; they stay editable,
+  // and editing any of them switches the picker to Custom so the label never
+  // claims to be a stock it is not.
+  //
+  // 35 x 22 is a 2-across roll: 1.5 + 35 + 2 + 35 + 1.5 = 75 mm of liner,
+  // 22 mm label on a 25 mm pitch. Liner widths vary a little between
+  // suppliers, so these are a starting point - measure a roll and adjust.
+  var PRESETS = {
+    "40x30": { labw: 40, labh: 30, across: 1, gapx: 3, gapy: 3,  side: 1,   page: "single" },
+    "35x22": { labw: 35, labh: 22, across: 2, gapx: 2, gapy: 3,  side: 1.5, page: "row" }
+  };
+  var rollFields = ["labw", "labh", "across", "gapx", "gapy", "side"];
+
+  function applyPreset() {
+    var p = PRESETS[$("preset").value];
+    if (!p) return;                        // "custom": leave the fields alone
+    rollFields.forEach(function (id) { $(id).value = p[id]; });
+    $("pagemode").value = p.page;
+  }
+
+  // Any hand edit means it is no longer that stock.
+  function markCustom() {
+    var p = PRESETS[$("preset").value];
+    if (!p) return;
+    var same = rollFields.every(function (id) {
+      return Math.abs(parseFloat($(id).value) - p[id]) < 0.001;
+    });
+    if (!same) $("preset").value = "custom";
+  }
+
   function geom() {
     var w = num("labw", 40), h = num("labh", 30);
     var across = Math.max(1, Math.round(num("across", 2)));
@@ -654,8 +692,12 @@ sku,product,price,qty
       base.perPage = 1; base.mode = "single";
     } else {
       base.W = side * 2 + w * across + gx * (across - 1);
-      base.H = h + gy;
-      base.side = side; base.bandY = gy;   // label band sits at the top
+      // The page is the LABEL band, not the whole pitch: the vertical gap
+      // belongs to the roll, and the printer finds it with its own gap sensor.
+      // Baking it into the page made every row 3 mm taller than the stickers,
+      // and it is the same reason single-label pages are the label size.
+      base.H = h;
+      base.side = side; base.bandY = 0;
       base.perPage = across; base.mode = "row";
     }
     return base;
@@ -1395,12 +1437,18 @@ sku,product,price,qty
   $("makepdf").addEventListener("click", makePdf);
   // Changing the page shape invalidates whatever is on screen, so rebuild.
   // Any roll or page change invalidates what is on screen, so redo it.
+  function refreshAll() {
+    applyPageSize();
+    showRoll();
+    if (!$("print").disabled) build();
+    if (!$("pdfbox").hidden) makePdf();
+  }
+
+  $("preset").addEventListener("change", function () { applyPreset(); refreshAll(); });
   ["pagemode", "layout", "labw", "labh", "across", "gapx", "gapy", "side"].forEach(function (id) {
     $(id).addEventListener("change", function () {
-      applyPageSize();
-      showRoll();
-      if (!$("print").disabled) build();
-      if (!$("pdfbox").hidden) makePdf();
+      if (rollFields.indexOf(id) > -1) markCustom();
+      refreshAll();
     });
   });
   applyPageSize();
