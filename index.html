@@ -140,6 +140,11 @@ var qrcode=function(){function i(t,r){function a(t,r){g=function(t){for(var r=ne
       <div class="lsku" id="lsku"></div>
       <div class="lmeta" id="lmeta"></div>
     </div>
+    <select id="preset2" title="Label roll">
+      <option value="40x30">40 &times; 30 mm &mdash; 1 across</option>
+      <option value="35x22">35 &times; 22 mm &mdash; 2 across</option>
+      <option value="custom">Custom</option>
+    </select>
     <button class="primary" id="printnow">PDF</button>
     <button class="primary" id="pngnow">PNG</button>
     <button id="showopts">More options</button>
@@ -664,6 +669,35 @@ sku,product,price,qty
     "35x22": { labw: 35, labh: 22, across: 2, gapx: 2, gapy: 3,  side: 1.5, page: "row" }
   };
   var rollFields = ["labw", "labh", "across", "gapx", "gapy", "side"];
+
+  // Print Label hides the controls panel, and on a desktop it hands the tab
+  // straight to the PDF - so there is no moment at which the roll could be
+  // chosen. The choice is therefore remembered: pick the roll once on the page
+  // and every Print Label after it uses that roll until it is changed back.
+  var ROLL_KEY = "panelLabelRoll";
+
+  function saveRoll() {
+    try {
+      var v = { preset: $("preset").value, pagemode: $("pagemode").value };
+      rollFields.forEach(function (id) { v[id] = $(id).value; });
+      localStorage.setItem(ROLL_KEY, JSON.stringify(v));
+    } catch (e) { /* private mode: the page still works, it just forgets */ }
+  }
+
+  function syncPreset2() {
+    var b = $("preset2");
+    if (b) b.value = $("preset").value;
+  }
+
+  function loadRoll() {
+    var v;
+    try { v = JSON.parse(localStorage.getItem(ROLL_KEY) || "null"); } catch (e) { v = null; }
+    if (!v) { syncPreset2(); return; }
+    if (v.preset) $("preset").value = v.preset;
+    rollFields.forEach(function (id) { if (v[id] !== undefined) $(id).value = v[id]; });
+    if (v.pagemode) $("pagemode").value = v.pagemode;
+    syncPreset2();
+  }
 
   function applyPreset() {
     var p = PRESETS[$("preset").value];
@@ -1235,6 +1269,12 @@ sku,product,price,qty
   // out 320 x 240 px.
   var PNG_DPI = 203;
   var lastPngUrl = null;
+  var launchMetaTail = "";
+
+  function paintLaunchMeta() {
+    if (!launchMetaTail) return;
+    $("lmeta").textContent = $("preset2").selectedOptions[0].text + " \u00b7 " + launchMetaTail;
+  }
 
   function renderLabelCanvas(it, o, g) {
     // One label on its own, whatever page mode the roll is set to: the label
@@ -1390,9 +1430,13 @@ sku,product,price,qty
     document.body.classList.add("launched");
     $("launchbar").hidden = false;
     $("lsku").textContent = sku;
-    $("lmeta").textContent = (name ? name + " \u00b7 " : "") +
+    // The roll name is painted separately, because the roll can be changed
+    // from the launch bar after this runs - and a stale roll name on a price
+    // tag is how the wrong sticker gets printed.
+    launchMetaTail = (name ? name + " \u00b7 " : "") +
       (hasPrice ? formatPrice(pn) + " \u00b7 " + khrText(pn) : "no price") + " \u00b7 " +
       (copies * 2) + " labels";
+    paintLaunchMeta();
 
     // On a desktop, hand the tab over to the PDF itself, so the browser's own
     // viewer owns the window: real toolbar, real print button, page already
@@ -1444,13 +1488,22 @@ sku,product,price,qty
     if (!$("pdfbox").hidden) makePdf();
   }
 
-  $("preset").addEventListener("change", function () { applyPreset(); refreshAll(); });
+  $("preset").addEventListener("change", function () {
+    applyPreset(); syncPreset2(); saveRoll(); refreshAll();
+  });
+  $("preset2").addEventListener("change", function () {
+    $("preset").value = $("preset2").value;
+    applyPreset(); saveRoll(); refreshAll(); paintLaunchMeta();
+    if (document.body.classList.contains("launched")) makePdf();
+  });
   ["pagemode", "layout", "labw", "labh", "across", "gapx", "gapy", "side"].forEach(function (id) {
     $(id).addEventListener("change", function () {
-      if (rollFields.indexOf(id) > -1) markCustom();
+      if (rollFields.indexOf(id) > -1) { markCustom(); syncPreset2(); }
+      saveRoll();
       refreshAll();
     });
   });
+  loadRoll();            // before the first build, so Print Label uses it too
   applyPageSize();
   showRoll();
   $("print").addEventListener("click", function () { window.print(); });
