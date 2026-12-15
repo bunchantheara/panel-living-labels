@@ -1401,6 +1401,20 @@ sku,product,price,qty
     if (!raw) return false;
     var q;
     try { q = new URLSearchParams(raw); } catch (e) { return false; }
+    // Zoho Books has one button per roll, each naming its roll in the link.
+    // That beats remembering a setting: on a PC the tab goes straight to the
+    // PDF, so the operator never passes the picker - the button they pressed
+    // IS the choice. Saved too, so the picker agrees with what was printed.
+    var roll = (q.get("roll") || "").trim();
+    if (roll && PRESETS[roll]) {
+      $("preset").value = roll;
+      applyPreset();
+      syncPreset2();
+      saveRoll();
+      applyPageSize();
+      showRoll();
+    }
+
     var sku = (q.get("sku") || "").trim();
     if (!sku) return false;
 
