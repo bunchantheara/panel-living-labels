@@ -142,7 +142,7 @@ var qrcode=function(){function i(t,r){function a(t,r){g=function(t){for(var r=ne
     </div>
     <select id="preset2" title="Label roll">
       <option value="40x30">40 &times; 30 mm &mdash; 1 across</option>
-      <option value="35x22">35 &times; 22 mm &mdash; 2 across</option>
+      <option value="35x22">35 &times; 20 mm &mdash; 2 across</option>
       <option value="custom">Custom</option>
     </select>
     <button class="primary" id="printnow">PDF</button>
@@ -200,7 +200,7 @@ sku,product,price,qty
       <div class="ctl">Label roll
         <select id="preset">
           <option value="40x30" selected>40 &times; 30 mm &mdash; 1 across</option>
-          <option value="35x22" >35 &times; 22 mm &mdash; 2 across</option>
+          <option value="35x22" >35 &times; 20 mm &mdash; 2 across</option>
           <option value="custom">Custom &mdash; type the numbers</option>
         </select>
       </div>
@@ -661,12 +661,13 @@ sku,product,price,qty
   // and editing any of them switches the picker to Custom so the label never
   // claims to be a stock it is not.
   //
-  // 35 x 22 is a 2-across roll: 1.5 + 35 + 2 + 35 + 1.5 = 75 mm of liner,
-  // 22 mm label on a 25 mm pitch. Liner widths vary a little between
-  // suppliers, so these are a starting point - measure a roll and adjust.
+  // The "35x22" roll is sold under that name, but its stickers measure
+  // 35 x 20 mm (measured by ruler, 16 Dec 2026): 1 + 35 + 3 + 35 + 1 = 75 mm
+  // of liner, 20 mm label on a 23 mm pitch. The key stays "35x22" because the
+  // Zoho Books button links with roll=35x22.
   var PRESETS = {
     "40x30": { labw: 40, labh: 30, across: 1, gapx: 3, gapy: 3,  side: 1,   page: "single" },
-    "35x22": { labw: 35, labh: 22, across: 2, gapx: 2, gapy: 3,  side: 1.5, page: "row" }
+    "35x22": { labw: 35, labh: 20, across: 2, gapx: 3, gapy: 3,  side: 1,   page: "row" }
   };
   var rollFields = ["labw", "labh", "across", "gapx", "gapy", "side"];
 
@@ -694,8 +695,15 @@ sku,product,price,qty
     try { v = JSON.parse(localStorage.getItem(ROLL_KEY) || "null"); } catch (e) { v = null; }
     if (!v) { syncPreset2(); return; }
     if (v.preset) $("preset").value = v.preset;
-    rollFields.forEach(function (id) { if (v[id] !== undefined) $(id).value = v[id]; });
-    if (v.pagemode) $("pagemode").value = v.pagemode;
+    if (PRESETS[v.preset]) {
+      // A named roll always takes its current numbers, so a corrected size
+      // reaches every browser instead of being undone by numbers saved earlier.
+      applyPreset();
+      if (v.pagemode) $("pagemode").value = v.pagemode;
+    } else {
+      rollFields.forEach(function (id) { if (v[id] !== undefined) $(id).value = v[id]; });
+      if (v.pagemode) $("pagemode").value = v.pagemode;
+    }
     syncPreset2();
   }
 
